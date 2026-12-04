@@ -1,3 +1,7 @@
+## v2026.12.04
+
+- fix: a quick double tap no longer zooms the page
+
 ## v2026.11.02
 
 - fix(osm): coverage guard scales by a shorter spot list
