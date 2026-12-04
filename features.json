@@ -632,6 +632,20 @@
         "document.querySelectorAll('#feed .card').length === Math.min(window.__n, 34)",
         "document.getElementById('moreBtn').hidden"
       ]
+    },
+    {
+      "id": "no-double-tap-zoom",
+      "name": "A quick double tap never zooms the page; pinch still zooms",
+      "reach": "Double-tap any button, chip or card.",
+      "conditions": [
+        "double-tap"
+      ],
+      "steps": [],
+      "expect": [
+        "['countryBtn', 'search', 'feed', 'sortLocal', 'whereBtn', 'main'].every((id) => getComputedStyle(document.getElementById(id)).touchAction === 'manipulation')",
+        "getComputedStyle(document.documentElement).touchAction === 'manipulation'",
+        "!/user-scalable=no|maximum-scale/.test(document.querySelector('meta[name=viewport]').content)"
+      ]
     }
   ]
 }

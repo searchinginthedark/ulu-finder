@@ -1,4 +1,8 @@
 [hidden]{display:none!important}
+/* No double-tap zoom anywhere: a quick second tap on a button or card zoomed the
+   whole page. Pinch-zoom still works, so text can still be enlarged on purpose.
+   touch-action is not inherited and scroll boxes break the chain, hence `*`. */
+* { touch-action: manipulation; }
 
 :root{
   --bg:#fff; --fg:#111614; --muted:#56605b; --line:#dde2df; --surface:#f3f5f4;
