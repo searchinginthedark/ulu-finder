@@ -1,3 +1,7 @@
+## v2026.12.05
+
+- perf: keep two countries in memory, light copy for Saved links
+
 ## v2026.12.04
 
 - fix: a quick double tap no longer zooms the page
