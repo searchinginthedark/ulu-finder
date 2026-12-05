@@ -1,4 +1,4 @@
-const CACHE = 'ulu-v16';
+const CACHE = 'ulu-v17';
 const ASSETS = [
   './',
   'app.js',

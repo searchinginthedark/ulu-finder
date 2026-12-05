@@ -8,6 +8,10 @@
   var K_COUNTRY = 'ulu.country';
   var K_SAVED = 'ulu.saved.v1';
   var K_OPENS = 'ulu.opens.v1';
+  // Per-country "light" copy (platform links + evidence wording only), see rememberMeta().
+  var K_META = 'ulu.cmeta.v1';
+  // Parsed country files kept in memory: the current one plus the most recently used other one.
+  var CACHE_MAX = 2;
   var DINE_CATS = ['dine', 'markets', 'cafes'];
   var STALE_YEAR = 2019;
 
@@ -140,7 +144,9 @@
     cats: [],
     cc: null,
     data: null,          // current country file
-    cache: {},           // cc -> country file
+    cache: {},           // cc -> country file (at most CACHE_MAX, least recently used evicted)
+    lru: [],             // cc names, most recently used first
+    cmeta: {},           // cc -> light copy of a country file (see rememberMeta)
     r1: '',
     r2: '',
     dest: '',
@@ -157,6 +163,8 @@
     gen: 0
   };
   if (!S.saved || typeof S.saved !== 'object' || Array.isArray(S.saved)) S.saved = {};
+  S.cmeta = read(K_META, {});
+  if (!S.cmeta || typeof S.cmeta !== 'object' || Array.isArray(S.cmeta)) S.cmeta = {};
 
   var regionById = {};
   var io = null;
@@ -184,13 +192,37 @@
       return r.json();
     });
   }
+  // A country file is up to 6 MB parsed, so only the current country and the last other one stay in
+  // memory. The country on screen (S.cc) is never evicted; S.data also holds it directly.
+  function touchCache(cc) {
+    S.lru = [cc].concat(S.lru.filter(function (x) { return x !== cc; }));
+    for (var i = S.lru.length - 1; i > 0 && S.lru.length > CACHE_MAX; i--) {
+      if (S.lru[i] === S.cc) continue;
+      delete S.cache[S.lru[i]];
+      S.lru.splice(i, 1);
+    }
+  }
+  // The few fields that platform links and the evidence lines read from a country file. Kept in
+  // localStorage so the Saved view never has to download a whole country just to build a link.
+  function rememberMeta(cc, d) {
+    var m = { name: d.name, lookup_lang: d.lookup_lang, platforms: d.platforms,
+      signals_as_of: { osm: d.signals_as_of && d.signals_as_of.osm } };
+    if (JSON.stringify(S.cmeta[cc]) === JSON.stringify(m)) return;
+    S.cmeta[cc] = m;
+    write(K_META, S.cmeta);
+  }
+  // Full file if it is in memory, else the light copy, else null (callers already handle null).
+  function metaFor(cc) { return S.cache[cc] || S.cmeta[cc] || null; }
+
   function ensureCountry(cc) {
-    if (S.cache[cc]) return Promise.resolve(S.cache[cc]);
+    if (S.cache[cc]) { touchCache(cc); return Promise.resolve(S.cache[cc]); }
     var c = null;
     (S.index.countries || []).forEach(function (x) { if (x.cc === cc) c = x; });
     if (!c || !c.enabled || !c.file) return Promise.reject(new Error('not available'));
     return fetchJson(c.file).then(function (d) {
       S.cache[cc] = d;
+      touchCache(cc);
+      rememberMeta(cc, d);
       return d;
     });
   }
@@ -198,15 +230,26 @@
   /* ---------- filtering ---------- */
   function norm(s) { return (s || '').toLowerCase(); }
 
+  // Lower-cased name/local/dest per spot, computed once on first search and kept beside the spot (a
+  // WeakMap, so it is never saved, shared or serialised, and goes away with the spot).
+  var searchKeys = new WeakMap();
+  function searchKey(s) {
+    var k = searchKeys.get(s);
+    if (!k) { k = [norm(s.name), norm(s.local), norm(s.dest)]; searchKeys.set(s, k); }
+    return k;
+  }
+  function matchesQuery(s, q) {
+    var k = searchKey(s);
+    return k[0].indexOf(q) >= 0 || k[1].indexOf(q) >= 0 || k[2].indexOf(q) >= 0;
+  }
+
   function baseFiltered(spots, ignoreQuery) {
     var q = ignoreQuery ? '' : norm(S.q.trim());
     return spots.filter(function (s) {
       if (S.r1 && s.r1 !== S.r1) return false;
       if (S.r2 && s.r2 !== S.r2) return false;
       if (S.dest && s.dest !== S.dest) return false;
-      if (q) {
-        if (norm(s.name).indexOf(q) < 0 && norm(s.local).indexOf(q) < 0 && norm(s.dest).indexOf(q) < 0) return false;
-      }
+      if (q && !matchesQuery(s, q)) return false;
       return true;
     });
   }
@@ -218,8 +261,7 @@
       var q = norm(S.q.trim());
       var items = spots.filter(function (e) {
         if (!q) return true;
-        var s = e.spot;
-        return norm(s.name).indexOf(q) >= 0 || norm(s.local).indexOf(q) >= 0 || norm(s.dest).indexOf(q) >= 0;
+        return matchesQuery(e.spot, q);
       }).map(function (e) { return { spot: e.spot, cc: e.cc, rn: e.rn || '', grp: tripGroup(e) }; });
       // Trip list: country, then city/destination, then name. Stable and deterministic.
       items.sort(function (a, b) {
@@ -602,7 +644,7 @@
     card.appendChild(hit);
 
     // One tap to the local platform, no need to open Details first (the core action).
-    var data = S.cache[item.cc];
+    var data = metaFor(item.cc);
     if (data) {
       var first = platformLinks(spot, data, {})[0];
       if (first) card.appendChild(linkEl(first, 'qlink'));
@@ -645,7 +687,7 @@
   // Measurements only, in plain words; never a verdict like "locals love this" (docs/contract.md).
   function evidenceLines(spot, cc) {
     var sig = (spot.signals && typeof spot.signals === 'object') ? spot.signals : {};
-    var data = S.cache[cc];
+    var data = metaFor(cc);
     var lang = (data && data.lookup_lang) || 'the local language';
     var lines = [];
     if (sig.local_only && typeof sig.local_views === 'number') {
@@ -687,7 +729,7 @@
     var spot = item.spot;
     var box = el('div', 'evidence');
     box.appendChild(el('h4', 'ev-head', 'Why it ranks here'));
-    var data = S.cache[item.cc];
+    var data = metaFor(item.cc);
     if (typeof spot.ulu === 'number') {
       box.appendChild(el('p', 'ev-score', 'Ulu score ' + spot.ulu + ' of 100, against other ' +
         catLabel(spot.cat) + ' in ' + ((data && data.name) || 'this country')));
@@ -754,7 +796,9 @@
   }
 
   function fillLinks(box, item) {
-    ensureCountry(item.cc).then(function (data) {
+    // The light copy is enough for links (platformLinks reads only data.platforms): no download.
+    var have = metaFor(item.cc);
+    (have ? Promise.resolve(have) : ensureCountry(item.cc)).then(function (data) {
       var regs = {};
       (data.regions || []).forEach(function (r) { regs[r.id] = r; });
       var built = platformLinks(item.spot, data, regs);
@@ -954,16 +998,23 @@
     offerImport(entries);
   }
 
-  // Saved spots may sit in countries not opened this session; their local-platform links need the file.
+  // Saved spots may sit in countries not opened this session; their local-platform links need the
+  // country's platform list. That list is kept as a light copy (rememberMeta) the first time the
+  // country is loaded, so only a country with NO light copy yet (an older save) is downloaded, one at
+  // a time so several multi-MB files are never in flight or in memory together.
   function loadSavedCountries() {
     var need = {};
-    Object.keys(S.saved).forEach(function (k) { var e = S.saved[k]; if (e && e.cc && !S.cache[e.cc]) need[e.cc] = true; });
+    Object.keys(S.saved).forEach(function (k) { var e = S.saved[k]; if (e && e.cc && !metaFor(e.cc)) need[e.cc] = true; });
     var ccs = Object.keys(need);
     if (!ccs.length || !S.index) return;
-    Promise.all(ccs.map(function (cc) { return ensureCountry(cc).then(function () { return 1; }, function () { return 0; }); }))
-      .then(function (r) {
-        if (S.view === 'saved' && r.some(function (x) { return x; })) refresh();
+    var chain = Promise.resolve();
+    ccs.forEach(function (cc) {
+      chain = chain.then(function () {
+        return ensureCountry(cc).then(function () {
+          if (S.view === 'saved') refresh();
+        }, function () { /* offline or not built: skip it */ });
       });
+    });
   }
 
   /* ---------- sheets ---------- */
