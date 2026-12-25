@@ -44,7 +44,7 @@
     if (now - lastOpenCount < OPEN_GAP_MS) return;
     lastOpenCount = now;
     var opens = read(K_OPENS, {});
-    if (!opens || typeof opens !== 'object') opens = {};
+    if (!opens || typeof opens !== 'object' || Array.isArray(opens)) opens = {};
     var today = dateKey(new Date(now));
     opens[today] = (opens[today] || 0) + 1;
     var cutoff = dateKey(new Date(now - 60 * 86400000));
@@ -62,7 +62,7 @@
   var K_STATS = 'ulu.stats.v1';
   function bump(group, name) {
     var st = read(K_STATS, null);
-    if (!st || typeof st !== 'object') st = {};
+    if (!st || typeof st !== 'object' || Array.isArray(st)) st = {};
     if (!st.since) st.since = dateKey(new Date());
     var g = st[group] && typeof st[group] === 'object' ? st[group] : (st[group] = {});
     g[name] = (g[name] || 0) + 1;
@@ -160,9 +160,15 @@
     shown: 0,
     capped: true,        // feed shows TOP until "Show all"; reset by every refresh
     pool: { scored: 0, total: 0 },
+    msg: '',             // what the feed says while it has no country data (loading, failed, pick one)
+    finding: false,      // a location request is out and still wanted
     gen: 0
   };
   if (!S.saved || typeof S.saved !== 'object' || Array.isArray(S.saved)) S.saved = {};
+  Object.keys(S.saved).forEach(function (k) {
+    var e = S.saved[k];
+    if (!e || typeof e !== 'object' || !e.cc || !e.spot || typeof e.spot !== 'object' || !e.spot.id) delete S.saved[k];
+  });
   S.cmeta = read(K_META, {});
   if (!S.cmeta || typeof S.cmeta !== 'object' || Array.isArray(S.cmeta)) S.cmeta = {};
 
@@ -173,6 +179,7 @@
     for (var i = 0; i < S.cats.length; i++) if (S.cats[i].id === id) return S.cats[i].label;
     return id;
   }
+  function say(msg) { S.msg = msg; if (S.view === 'feed') $('status').textContent = msg; }
   function savedKey(cc, id) { return cc + ':' + id; }
   function savedCount() { return Object.keys(S.saved).length; }
   function cmp(a, b) { a = String(a || ''); b = String(b || ''); return a < b ? -1 : a > b ? 1 : 0; }
@@ -501,7 +508,7 @@
     if (!S.list.length) {
       st.textContent = saved
         ? (savedCount() ? 'No saved spots match your search.' : 'Nothing saved yet. Open a spot and tap Save.')
-        : (S.data ? 'No spots match these filters.' : st.textContent);
+        : (S.data ? 'No spots match these filters.' : S.msg);
     } else {
       st.textContent = '';
     }
@@ -1044,6 +1051,7 @@
 
   function openCountrySheet(first) {
     openSheet(first === true ? 'Where are you going?' : 'Choose a country', function (body) {
+      if (!S.index) body.appendChild(el('p', '', 'The country list has not loaded. Check your connection and reopen the app.'));
       ((S.index && S.index.countries) || []).forEach(function (c) {
         var b = el('button', 'crow');
         b.type = 'button';
@@ -1091,20 +1099,26 @@
     n.textContent = msg;
     n.hidden = false;
   }
-  function setSortLocal() { bump('sort', 'local'); S.sort = 'local'; showNote(''); refresh(); }
-  function setSortTop() { bump('sort', 'top'); S.sort = 'top'; showNote(''); refresh(); }
+  function setSortLocal() { S.finding = false; bump('sort', 'local'); S.sort = 'local'; showNote(''); refresh(); }
+  function setSortTop() { S.finding = false; bump('sort', 'top'); S.sort = 'top'; showNote(''); refresh(); }
   function setSortNear() {
+    if (S.finding) return;
     bump('sort', 'near');
     showNote('');
     if (S.pos) { S.sort = 'near'; refresh(); return; }
     if (!navigator.geolocation) { showNote('Location is not available on this device.'); return; }
     showNote('Finding your location...');
+    var mine = S.finding = {};
     navigator.geolocation.getCurrentPosition(function (p) {
       S.pos = { lat: p.coords.latitude, lon: p.coords.longitude };
+      if (S.finding !== mine) return;
+      S.finding = false;
       S.sort = 'near';
       showNote('');
       refresh();
     }, function (err) {
+      if (S.finding !== mine) return;
+      S.finding = false;
       S.sort = 'local';
       showNote(err && err.code === 1
         ? 'Location permission was denied, so Nearby is off. Allow location for this site to use it.'
@@ -1126,19 +1140,19 @@
     S.data = null;
     renderWhere();
     $('feed').textContent = '';
-    $('status').textContent = 'Loading ' + c.name + '...';
+    say('Loading ' + c.name + '...');
     var mine = cc;
     ensureCountry(cc).then(function (d) {
       if (S.cc !== mine) return;
       S.data = d;
       regionById = {};
       (d.regions || []).forEach(function (r) { regionById[r.id] = r; });
-      $('status').textContent = '';
+      say('');
       refresh();
     }).catch(function () {
       if (S.cc !== mine) return;
-      $('status').textContent = 'Could not load ' + c.name + '. Open it once while online and it will work offline after that.';
-      renderWhere(); renderCats();
+      say('Could not load ' + c.name + '. Open it once while online and it will work offline after that.');
+      refresh();
     });
   }
 
@@ -1196,13 +1210,13 @@
       renderFooter();
       var countries = idx.countries || [];
       var enabled = countries.filter(function (c) { return c.enabled; });
-      if (!enabled.length) { $('status').textContent = 'No countries are available yet.'; return; }
+      if (!enabled.length) { say('No countries are available yet.'); return; }
       var want = readStr(K_COUNTRY);
       var pick = enabled.filter(function (c) { return c.cc === want; })[0];
       if (pick) { loadCountry(pick.cc); handleTripHash(); return; }
       // First open (or a stored country that no longer exists): ask, never assume.
       $('countryName').textContent = 'Choose';
-      $('status').textContent = 'Pick a country to start.';
+      say('Pick a country to start.');
       // A shared trip link wins the first screen; declining it falls back to the picker.
       if (/^#trip=/.test(location.hash)) {
         afterClose = function () { if (!S.cc && S.view !== 'saved') openCountrySheet(true); };
@@ -1211,7 +1225,7 @@
         openCountrySheet(true);
       }
     }).catch(function () {
-      $('status').textContent = 'Could not load Ulu data. Check your connection and reopen the app.';
+      say('Could not load Ulu data. Check your connection and reopen the app.');
     });
   }
 

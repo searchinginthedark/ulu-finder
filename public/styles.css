@@ -135,7 +135,7 @@ a{color:var(--accent)}
 }
 .card:not(.compact){position:relative}
 .card:not(.compact) .qlink{position:absolute;top:8px;right:8px;display:flex;align-items:center;padding:0 12px;max-width:60%}
-.card.compact .card-hit{flex:1 1 0}
+.card.compact .card-hit{flex:1 1 160px}
 .card.compact .qlink{
   flex:0 0 auto; align-self:center; max-width:104px; margin:0 10px 0 0; padding:0 10px;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; line-height:42px;

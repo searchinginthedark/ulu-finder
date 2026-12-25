@@ -8,6 +8,20 @@
   ],
   "ready": "!!window.ulu && (document.querySelectorAll('#feed .card').length > 0 || !document.getElementById('sheet').hidden)",
   "ignore_controls": [],
+  "macros": {
+    "net": [
+      [
+        "js",
+        "(() => { const f = window.fetch.bind(window); Object.assign(window, { __req: [], __down: {}, __delay: {}, __err: [], __seen: [], __id: (i) => document.getElementById(i), __cards: () => document.querySelectorAll('#feed .card').length, __status: () => __id('status').textContent, __wait: (ms) => new Promise((r) => setTimeout(r, ms)), __until: async (fn, ms = 6000) => { for (const t = performance.now(); performance.now() - t < ms; await __wait(50)) { try { if (fn()) return true; } catch (e) { /* not there yet */ } } return false; }, __n: (x) => __req.filter((r) => r === x).length, __ls: (k) => JSON.parse(localStorage.getItem(k)), __watch: () => window.addEventListener('error', (e) => __err.push(e.message)), __pick: (cc) => { __id('countryBtn').click(); const name = __names[cc]; [...document.querySelectorAll('#sheetBody .crow')].find((b) => b.querySelector('.cn').textContent === name).click(); }, __boot: async (hash) => { const h = await (await f(location.pathname + '?boot=' + Date.now())).text(); history.replaceState(null, '', location.pathname + location.search + (hash || '')); delete window.ulu; document.open(); __watch(); document.write(h); document.close(); await __until(() => window.ulu && __status() !== undefined); await __until(() => __cards() > 0 || !__id('sheet').hidden || (__status() && !__status().startsWith('Loading')), 3000); await __wait(100); } }); window.fetch = async (u, o) => { const p = new URL(u, location.href).pathname.slice(1); __req.push(p); const k = Object.keys(__down).find((x) => p.startsWith(x)), m = k === undefined ? null : __down[k]; if (__delay[p]) await __wait(__delay[p]); if (m === 'reject') throw new TypeError('Failed to fetch'); if (typeof m === 'number') return new Response('down', {status: m}); return m ? new Response(m.body, {status: 200}) : f(u, o); }; __watch(); return f('data/index.json').then((r) => r.json()).then((i) => { window.__names = Object.fromEntries(i.countries.map((c) => [c.cc, c.name])); return 1; }); })()"
+      ]
+    ],
+    "location": [
+      [
+        "js",
+        "(() => { window.__geo = []; window.__here = {coords: {latitude: 13.75, longitude: 100.5}}; Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, no) => __geo.push({ok, no})}}); window.__sort = () => ['sortLocal', 'sortTop', 'sortNear'].filter((i) => __id(i).getAttribute('aria-pressed') === 'true').join(); return 1; })()"
+      ]
+    ]
+  },
   "features": [
     {
       "id": "load",
@@ -31,6 +45,9 @@
       "id": "first-open",
       "name": "First open asks which country, never assumes one",
       "reach": "Open the app with nothing stored: the sheet 'Where are you going?' lists the countries.",
+      "conditions": [
+        "empty"
+      ],
       "setup": [
         "localStorage.removeItem('ulu.country')"
       ],
@@ -265,6 +282,9 @@
       "id": "sort-nearby-denied",
       "name": "Nearby says so when location is refused, and falls back",
       "reach": "Tap Nearby and refuse location.",
+      "conditions": [
+        "permission-denied"
+      ],
       "steps": [
         [
           "js",
@@ -645,6 +665,733 @@
         "['countryBtn', 'search', 'feed', 'sortLocal', 'whereBtn', 'main'].every((id) => getComputedStyle(document.getElementById(id)).touchAction === 'manipulation')",
         "getComputedStyle(document.documentElement).touchAction === 'manipulation'",
         "!/user-scalable=no|maximum-scale/.test(document.querySelector('meta[name=viewport]').content)"
+      ]
+    },
+    {
+      "id": "api-down-first-load",
+      "name": "With the country list unreachable, the app says it could not load instead of showing an empty feed",
+      "reach": "Open the app for the first time with no signal, or behind a Wi-Fi login page.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { for (const m of ['reject', 500, 429, {body: '<html>Wi-Fi login</html>'}]) { __down = {'data/index.json': m}; await __boot(); __seen.push([__status().startsWith('Could not load'), __cards(), __id('whereBtn').disabled].join(':')); } __down = {}; await __boot(); __seen.push(__cards() > 0 && __status() === ''); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true:0:true,true:0:true,true:0:true,true:0:true,true'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "api-down-country",
+      "name": "With one country's file unreachable, the app names the country it could not load, and picking it again retries",
+      "reach": "Open a country for the first time with no signal, then tap the country button (#countryBtn) and pick it again.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { for (const m of ['reject', 500, 429, {body: '<html>'}]) { __down = {'data/TH.json': m}; await __boot(); __id('sortTop').click(); __id('srcBtn').click(); __seen.push([__status().startsWith('Could not load') && __status().includes(__names.TH), __cards(), __id('whereBtn').disabled, __id('sheet').hidden].join(':')); } __down = {}; __pick('TH'); __seen.push(await __until(() => __cards() > 0 && __status() === '')); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true:0:true:true,true:0:true:true,true:0:true:true,true:0:true:true,true'",
+        "!document.getElementById('whereBtn').disabled",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "api-down-keeps-error",
+      "name": "After a failed load, looking at Saved and coming back still says the load failed",
+      "reach": "With no signal, tap Saved (#savedBtn) and tap it again.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { for (const p of ['data/TH.json', 'data/index.json']) { __down = {[p]: 'reject'}; await __boot(); const was = __status(); __id('savedBtn').click(); __id('savedBtn').click(); __seen.push([was.length > 0, __status() === was].join(':')); } return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen[0] === 'true:true'",
+        "__seen[1] === 'true:true'"
+      ]
+    },
+    {
+      "id": "api-down-country-sheet",
+      "name": "With the country list unreachable, the country button explains itself instead of opening an empty sheet",
+      "reach": "Open the app with no signal and tap the country button (#countryBtn).",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { __down = {'data/index.json': 'reject'}; await __boot(); return 1; })()"
+        ],
+        [
+          "click",
+          "#countryBtn"
+        ]
+      ],
+      "expect": [
+        "document.getElementById('sheet').hidden || document.getElementById('sheetBody').textContent.trim().length > 0",
+        "document.getElementById('status').textContent.length > 0"
+      ]
+    },
+    {
+      "id": "api-down-switch",
+      "name": "Switching to a country that cannot load never shows the old country's spots under the new name, and switching back needs no network",
+      "reach": "With Thailand open, lose the signal, tap the country button (#countryBtn) and pick a country not opened before; then go back.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { __down = {'data/': 'reject'}; __pick('VN'); await __until(() => __status().startsWith('Could not load')); __seen.push(__cards(), __status().includes(__names.VN), __id('countryName').textContent === __names.VN, document.querySelectorAll('#catRow .tab').length); __pick('TH'); __seen.push(await __until(() => __cards() > 0), __id('countryName').textContent === __names.TH, __status() === ''); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === '0,true,true,1,true,true,true'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "api-down-switch-from-saved",
+      "name": "Picking a country from Saved leaves the trip list even when the country cannot load",
+      "reach": "In Saved (#savedBtn), lose the signal, tap the country button (#countryBtn) and pick a country not opened before.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click_first",
+          "#feed .card-hit"
+        ],
+        [
+          "click",
+          "#feed .detail .save"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "js",
+          "(async () => { __down = {'data/': 'reject'}; __pick('VN'); await __until(() => __status().startsWith('Could not load')); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "document.getElementById('status').textContent.startsWith('Could not load')",
+        "document.getElementById('savedBtn').getAttribute('aria-pressed') === 'false'",
+        "!document.getElementById('filters').hidden && document.getElementById('tripbar').hidden"
+      ]
+    },
+    {
+      "id": "api-down-saved",
+      "name": "With no signal, a saved spot still opens with its Maps link, and says why its platform links are missing",
+      "reach": "Open Saved (#savedBtn) with no signal when a saved spot's country was never opened on this phone.",
+      "conditions": [
+        "api-down"
+      ],
+      "setup": [
+        "localStorage.setItem('ulu.saved.v1', JSON.stringify({'VN:x1': {cc: 'VN', spot: {id: 'x1', name: 'Test stall', cat: 'dine', dest: 'Test town'}, rn: ''}}))"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(() => { __down = {'data/VN.json': 'reject'}; return 1; })()"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "js",
+          "(async () => { document.querySelector('#feed .card-hit').click(); await __until(() => document.querySelector('#feed .detail .links').firstChild, 3000); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__cards() === 1",
+        "!!document.querySelector('#feed a.mlink')",
+        "!document.querySelector('#feed .detail .plat') && document.querySelector('#feed .detail .links .meta').textContent.length > 0",
+        "document.getElementById('savedCount').textContent === '1'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "api-down-saved-readable",
+      "name": "A saved spot whose country is not on this phone is still readable and its card can be tapped",
+      "reach": "As above. The spot has no photo and no quick link, so its name and the Maps link share the card.",
+      "conditions": [
+        "api-down"
+      ],
+      "setup": [
+        "localStorage.setItem('ulu.saved.v1', JSON.stringify({'VN:x1': {cc: 'VN', spot: {id: 'x1', name: 'Test stall', cat: 'dine', dest: 'Test town'}, rn: ''}}))"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(() => { __down = {'data/VN.json': 'reject'}; return 1; })()"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "js",
+          "__wait(400)"
+        ]
+      ],
+      "expect": [
+        "document.querySelector('#feed .card-hit').offsetWidth > document.querySelector('#feed .card').offsetWidth / 2",
+        "(() => { const r = document.querySelector('#feed .name').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('.card-hit') !== null; })()",
+        "!!document.querySelector('#feed a.mlink')"
+      ]
+    },
+    {
+      "id": "api-down-import",
+      "name": "A shared trip link opened while its country cannot load says so and adds nothing",
+      "reach": "Open a #trip= link with no signal.",
+      "conditions": [
+        "api-down"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { __down = {'data/VN.json': 500}; await __boot('#trip=VN.x1,x2'); await __until(() => !__id('sheet').hidden); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "document.getElementById('sheetTitle').textContent === 'Shared trip list'",
+        "document.getElementById('sheetBody').textContent.length > 0",
+        "!document.querySelector('#sheetBody .btn-solid')",
+        "document.getElementById('savedCount').textContent === '0' && location.hash === ''",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "empty-saved",
+      "name": "Saved with nothing in it says how to save a spot",
+      "reach": "Tap Saved (#savedBtn) before saving anything.",
+      "conditions": [
+        "empty"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ]
+      ],
+      "expect": [
+        "__cards() === 0 && document.getElementById('status').textContent.length > 0",
+        "document.getElementById('tripbar').hidden && document.getElementById('moreBtn').hidden",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "empty-saved-search",
+      "name": "A search that hides every saved spot does not claim nothing is saved",
+      "reach": "In Saved (#savedBtn), type something that matches none of your spots in Search (#search).",
+      "conditions": [
+        "empty"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "js",
+          "(() => { __seen.push(__status()); return 1; })()"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "click_first",
+          "#feed .card-hit"
+        ],
+        [
+          "click",
+          "#feed .detail .save"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "fill",
+          "#search",
+          "zzqqnomatch"
+        ],
+        [
+          "wait_js",
+          "__cards() === 0"
+        ]
+      ],
+      "expect": [
+        "__status().length > 0 && __status() !== __seen[0]",
+        "!document.getElementById('tripbar').hidden",
+        "document.getElementById('savedCount').textContent === '1'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "empty-no-countries",
+      "name": "A country list with nothing in it says so instead of asking you to choose from nothing",
+      "reach": "Open the app when the data build produced no countries.",
+      "conditions": [
+        "empty"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { __down = {'data/index.json': {body: JSON.stringify({countries: [], categories: [], generated: null})}}; await __boot(); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "document.getElementById('status').textContent.length > 0 && !document.getElementById('status').textContent.startsWith('Loading')",
+        "document.getElementById('sheet').hidden && __cards() === 0",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "nearby-unavailable",
+      "name": "No location service, no fix and a timeout each say so and keep the list",
+      "reach": "Tap Nearby (#sortNear) on a phone with location switched off, or indoors with no fix.",
+      "conditions": [
+        "permission-denied"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "macro",
+          "location"
+        ],
+        [
+          "js",
+          "(async () => { const look = () => __seen.push([!__id('note').hidden && __id('note').textContent.length > 0 && !__id('note').textContent.startsWith('Finding'), __sort() !== 'sortNear', __cards() > 0].join(':')); for (const code of [2, 3]) { __id('sortNear').click(); __geo.pop().no({code}); look(); } Object.defineProperty(navigator, 'geolocation', {configurable: true, value: undefined}); __id('sortTop').click(); __id('sortNear').click(); look(); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true:true:true,true:true:true,true:true:true'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "share-copy-refused",
+      "name": "When the phone refuses the clipboard, the trip link is selected to copy by hand and nothing claims it was copied",
+      "reach": "In Saved tap 'Share or back up' (#shareBtn), then Copy link, with clipboard access refused.",
+      "conditions": [
+        "permission-denied"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click_first",
+          "#feed .card-hit"
+        ],
+        [
+          "click",
+          "#feed .detail .save"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ],
+        [
+          "js",
+          "(async () => { const say = async (c) => { Object.defineProperty(navigator, 'clipboard', {value: c, configurable: true}); __id('shareBtn').click(); document.querySelector('#sheetBody .btn-solid').click(); await __wait(150); const box = document.querySelector('.share-url'), t = document.querySelector('#sheetBody [role=status]').textContent; const r = [t, box.selectionEnd - box.selectionStart === box.value.length]; __id('sheetClose').click(); return r; }; const ok = await say({writeText: () => Promise.resolve()}); document.execCommand = () => false; for (const c of [{writeText: () => Promise.reject(new DOMException('no', 'NotAllowedError'))}, undefined]) { const r = await say(c); __seen.push([r[0].length > 0, r[0] !== ok[0], r[1]].join(':')); } return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true:true:true,true:true:true'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "idle-open",
+      "name": "Left open, the app asks the network for nothing and the list does not move",
+      "reach": "Open the app and leave it alone.",
+      "conditions": [
+        "idle"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { const h = __id('feed').innerHTML; await __wait(6000); __seen.push(__req.length, __id('feed').innerHTML === h); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === '0,true'",
+        "document.getElementById('sheet').hidden && document.getElementById('note').hidden",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "idle-location-silent",
+      "name": "While the phone has not answered with a location, the list stays usable and another sort clears the waiting note",
+      "reach": "Tap Nearby (#sortNear), leave the location prompt unanswered, then tap Famous (#sortTop).",
+      "conditions": [
+        "idle"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "macro",
+          "location"
+        ],
+        [
+          "click",
+          "#sortNear"
+        ],
+        [
+          "js",
+          "(async () => { await __wait(3000); __seen.push(!__id('note').hidden, __sort(), __cards() > 0); return 1; })()"
+        ],
+        [
+          "click",
+          "#sortTop"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true,sortLocal,true'",
+        "document.getElementById('note').hidden && __sort() === 'sortTop'",
+        "__cards() > 0",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "idle-location-late",
+      "name": "A location that arrives, or is refused, after you picked another sort does not undo your choice",
+      "reach": "Tap Nearby (#sortNear), then Famous (#sortTop) while the phone is still finding you.",
+      "conditions": [
+        "idle"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "macro",
+          "location"
+        ],
+        [
+          "js",
+          "(async () => { for (const answer of [(g) => g.no({code: 1}), (g) => g.ok(__here)]) { __id('sortNear').click(); __id('sortTop').click(); answer(__geo.pop()); await __wait(100); __seen.push(__sort()); __id('sortTop').click(); } return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen[0] === 'sortTop'",
+        "__seen[1] === 'sortTop'"
+      ]
+    },
+    {
+      "id": "storage-corrupt",
+      "name": "Unreadable saved values in every key still open the app clean, and saving works again",
+      "reach": "Open the app when what this phone stored is damaged.",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "setup": [
+        "['saved', 'opens', 'stats', 'cmeta'].forEach((k) => localStorage.setItem('ulu.' + k + '.v1', '{broken'))"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "__seen.push(__id('savedCount').textContent, __cards() > 0, __status())"
+        ],
+        [
+          "click_first",
+          "#feed .card-hit"
+        ],
+        [
+          "click",
+          "#feed .detail .save"
+        ],
+        [
+          "click",
+          "#sortTop"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === '0,true,'",
+        "Object.keys(__ls('ulu.saved.v1')).length === 1",
+        "Object.values(__ls('ulu.opens.v1')).join() === '1' && __ls('ulu.stats.v1').sort.top === 1",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "storage-wrong-type",
+      "name": "Saved values that read fine but have the wrong shape are ignored, and saves and counts work again",
+      "reach": "Open the app when a stored value is '5', '{}', 'null', a bare word, or a list where a table belongs.",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { for (const v of ['5', '{}', 'null', '\"x\"', '[]']) { localStorage.clear(); localStorage.setItem('ulu.country', 'TH'); (v === '[]' ? ['saved', 'cmeta'] : ['saved', 'opens', 'stats', 'cmeta']).forEach((k) => localStorage.setItem('ulu.' + k + '.v1', v)); await __boot(); __id('savedBtn').click(); __id('savedBtn').click(); __id('sortTop').click(); const n = __id('savedCount').textContent; document.querySelector('#feed .card-hit').click(); document.querySelector('#feed .detail .save').click(); const s = __ls('ulu.saved.v1'); __seen.push([n, !Array.isArray(s) && Object.keys(s).length, Object.values(__ls('ulu.opens.v1')).join(), __ls('ulu.stats.v1').sort.top, !!__ls('ulu.cmeta.v1').TH].join(':')); } return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.length === 5 && __seen.every((x) => x === '0:1:1:1:true')",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "storage-counters-list",
+      "name": "A usage counter stored as a list starts again instead of never counting",
+      "reach": "Open the app when the stored open or tap counter is '[]', then tap Famous (#sortTop).",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "setup": [
+        "['opens', 'stats'].forEach((k) => localStorage.setItem('ulu.' + k + '.v1', '[]'))"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click",
+          "#sortTop"
+        ]
+      ],
+      "expect": [
+        "Object.values(__ls('ulu.opens.v1')).join() === '1'",
+        "!!__ls('ulu.stats.v1').sort && __ls('ulu.stats.v1').sort.top === 1"
+      ]
+    },
+    {
+      "id": "storage-saved-bad-row",
+      "name": "Damaged rows in the trip list are left out, and the good ones still open",
+      "reach": "Tap Saved (#savedBtn) on a phone whose stored trip list holds damaged rows.",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "setup": [
+        "localStorage.setItem('ulu.saved.v1', JSON.stringify({'TH:a': 5, 'TH:b': {}, 'TH:c': null, 'TH:d': {cc: 'TH'}, 'TH:ok': {cc: 'TH', spot: {id: 'ok', name: 'Test stall', cat: 'dine', dest: 'Test town'}, rn: ''}}))"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ]
+      ],
+      "expect": [
+        "__cards() === 1 && document.querySelector('#feed .name').textContent === 'Test stall'",
+        "document.getElementById('savedCount').textContent === '1'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "storage-unknown-country",
+      "name": "A remembered country that no longer exists asks again instead of guessing",
+      "reach": "Open the app when the stored country is not in the list any more.",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "setup": [
+        "localStorage.setItem('ulu.country', 'ZZ')"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ]
+      ],
+      "expect": [
+        "!document.getElementById('sheet').hidden && document.querySelectorAll('#sheetBody .crow').length > 1",
+        "__cards() === 0 && document.getElementById('countryName').textContent === 'Choose'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "storage-blocked",
+      "name": "With storage switched off, the app still opens, and picking a country and saving work until it is closed",
+      "reach": "Open the app in a browser that blocks site storage.",
+      "conditions": [
+        "storage-wiped"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { try { Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new DOMException('denied', 'SecurityError'); }}); await __boot(); __seen.push(!__id('sheet').hidden); __pick('TH'); __seen.push(await __until(() => __cards() > 0)); document.querySelector('#feed .card-hit').click(); document.querySelector('#feed .detail .save').click(); __id('savedBtn').click(); __seen.push(__cards(), __id('savedCount').textContent); } catch (e) { __seen.push(e.message); } return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'true,true,1,1'",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "double-tap-nearby",
+      "name": "Tapping Nearby twice while the phone is finding you asks once, and a late second answer does not fold the list",
+      "reach": "Tap Nearby (#sortNear) twice quickly, then Show all (#moreBtn).",
+      "conditions": [
+        "double-tap"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "macro",
+          "location"
+        ],
+        [
+          "js",
+          "(async () => { const b = __id('sortNear'); b.click(); b.click(); __seen.push(__geo.length); __geo[0].ok(__here); __id('moreBtn').click(); const n = __cards(); if (__geo[1]) __geo[1].ok(__here); __seen.push(n > 10, __cards() === n); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen[0] === 1",
+        "__seen[1] === true && __seen[2] === true",
+        "__sort() === 'sortNear'"
+      ]
+    },
+    {
+      "id": "double-tap-switch",
+      "name": "Picking a second country while the first is still loading ends on the second one",
+      "reach": "Tap the country button (#countryBtn), pick one country, then pick another before its spots arrive.",
+      "conditions": [
+        "double-tap"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "js",
+          "(async () => { const body = (cc) => ({body: JSON.stringify({cc, name: __names[cc], regions: [], platforms: {}, spots: [{id: cc, name: 'Spot in ' + cc, cat: 'dine', dest: 'Town'}]})}); __down = {'data/VN.json': body('VN'), 'data/JP.json': body('JP')}; __delay = {'data/VN.json': 900, 'data/JP.json': 100}; __pick('VN'); __pick('JP'); await __until(() => __cards() > 0); const look = () => __seen.push([...document.querySelectorAll('#feed .name')].map((e) => e.textContent).join()); look(); await __wait(1200); look(); return 1; })()"
+        ]
+      ],
+      "expect": [
+        "__seen.join('|') === 'Spot in JP|Spot in JP'",
+        "document.getElementById('countryName').textContent === __names.JP && localStorage.getItem('ulu.country') === 'JP'",
+        "document.getElementById('whereVal').textContent.includes(__names.JP)",
+        "__err.length === 0"
+      ]
+    },
+    {
+      "id": "double-tap-save",
+      "name": "Quick taps on Save count one by one: two leave it unsaved, a third saves it once",
+      "reach": "Open a card and tap Save (.save) two or three times quickly.",
+      "conditions": [
+        "double-tap"
+      ],
+      "steps": [
+        [
+          "macro",
+          "net"
+        ],
+        [
+          "click_first",
+          "#feed .card-hit"
+        ],
+        [
+          "js",
+          "(async () => { const b = document.querySelector('#feed .detail .save'), look = () => __seen.push([b.getAttribute('aria-pressed'), Object.keys(__ls('ulu.saved.v1')).length, __id('savedCount').textContent].join(':')); b.click(); b.click(); look(); b.click(); look(); return 1; })()"
+        ],
+        [
+          "click",
+          "#savedBtn"
+        ]
+      ],
+      "expect": [
+        "__seen.join() === 'false:0:0,true:1:1'",
+        "__cards() === 1",
+        "__err.length === 0"
       ]
     }
   ]
