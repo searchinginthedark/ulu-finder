@@ -1,3 +1,7 @@
+## v2026.12.25
+
+- fix: load errors, Nearby and Saved behave when things go wrong
+
 ## v2026.12.05
 
 - perf: keep two countries in memory, light copy for Saved links
